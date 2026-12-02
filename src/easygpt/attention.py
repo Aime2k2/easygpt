@@ -19,7 +19,8 @@ def causal_mask(seq_len: int, device=None) -> Tensor:
     Entry ``(i, j)`` is ``True`` when query ``i`` may attend to key ``j``,
     that is when ``j <= i``.
     """
-    raise NotImplementedError("Exercise: causal_mask (docs/part1/attention.md)")
+    positions = torch.arange(seq_len, device=device)
+    return positions[None, :] <= positions[:, None]  # Keys must be at or before each query.
 
 
 def scaled_dot_product_attention(
@@ -38,7 +39,16 @@ def scaled_dot_product_attention(
     Returns:
         Tensor of shape ``(..., n_queries, d_v)``.
     """
-    raise NotImplementedError("Exercise: scaled_dot_product_attention (docs/part1/attention.md)")
+    # Scaling keeps the dot products from saturating softmax as head size grows.
+    scores = (q @ k.transpose(-2, -1)) / math.sqrt(q.shape[-1])
+    if mask is not None:
+        scores = scores.masked_fill(~mask, -torch.inf)
+        # A query with no permitted keys contributes a zero weighted sum.
+        scores = scores.masked_fill(~mask.any(dim=-1, keepdim=True), 0)
+    weights = softmax(scores)
+    if mask is not None:
+        weights = weights.masked_fill(~mask, 0)
+    return weights @ v
 
 
 class RotaryPositionalEmbedding(nn.Module):
@@ -103,8 +113,20 @@ class MultiHeadSelfAttention(nn.Module):
         self.num_heads = num_heads
         self.d_head = d_model // num_heads
         self.rope = rope
-        raise NotImplementedError("Exercise: MultiHeadSelfAttention.__init__ (docs/part1/attention.md)")
+        self.q_proj = Linear(d_model, d_model, device=device, dtype=dtype)
+        self.k_proj = Linear(d_model, d_model, device=device, dtype=dtype)
+        self.v_proj = Linear(d_model, d_model, device=device, dtype=dtype)
+        self.output_proj = Linear(d_model, d_model, device=device, dtype=dtype)
 
     def forward(self, x: Tensor, token_positions: Tensor | None = None) -> Tensor:
         """Map ``(batch, seq_len, d_model)`` to ``(batch, seq_len, d_model)``."""
-        raise NotImplementedError("Exercise: MultiHeadSelfAttention.forward (docs/part1/attention.md)")
+        batch, seq_len, _ = x.shape
+        head_shape = (batch, seq_len, self.num_heads, self.d_head)
+        # Move heads before time so each head attends independently over the sequence.
+        q = self.q_proj(x).reshape(head_shape).transpose(1, 2)
+        k = self.k_proj(x).reshape(head_shape).transpose(1, 2)
+        v = self.v_proj(x).reshape(head_shape).transpose(1, 2)
+        # RoPE goes here, after the heads have been split.
+        attended = scaled_dot_product_attention(q, k, v, causal_mask(seq_len, x.device))
+        joined = attended.transpose(1, 2).reshape(batch, seq_len, self.d_model)
+        return self.output_proj(joined)

@@ -222,7 +222,15 @@ class Tokenizer:
         Start from its UTF-8 bytes and repeatedly merge the adjacent pair with
         the lowest rank in ``self.merge_ranks`` until no pair can be merged.
         """
-        raise NotImplementedError("Exercise: Tokenizer.encode_pretoken (docs/part2/tokenizer.md)")
+        word = tuple(bytes([byte]) for byte in pretoken.encode("utf-8"))
+        while len(word) > 1:
+            candidates = (pair for pair in zip(word, word[1:]) if pair in self.merge_ranks)
+            # Replay the earliest available training merge at each step.
+            pair = min(candidates, key=self.merge_ranks.__getitem__, default=None)
+            if pair is None:
+                break
+            word = merge_pair(word, pair)
+        return [self.token_to_id[piece] for piece in word]
 
     def encode(self, text: str) -> list[int]:
         """Encode ``text`` into a list of token ids.
@@ -231,14 +239,26 @@ class Tokenizer:
         other chunks and encode each pre-token with :meth:`encode_pretoken`
         (use ``self._cache`` to avoid re-encoding frequent pre-tokens).
         """
-        raise NotImplementedError("Exercise: Tokenizer.encode (docs/part2/tokenizer.md)")
+        ids = []
+        special_tokens = set(self.special_tokens)
+        for chunk in split_on_special_tokens(text, special_tokens):
+            if chunk in special_tokens:
+                ids.append(self.token_to_id[chunk.encode("utf-8")])
+            else:
+                for pretoken in pretokenize(chunk):
+                    # Repeated words and whitespace reuse their pre-token encoding.
+                    if pretoken not in self._cache:
+                        self._cache[pretoken] = self.encode_pretoken(pretoken)
+                    ids.extend(self._cache[pretoken])
+        return ids
 
     def decode(self, ids: list[int]) -> str:
         """Concatenate the bytes of the tokens and decode them as UTF-8.
 
         Invalid byte sequences are replaced by U+FFFD (``errors="replace"``).
         """
-        raise NotImplementedError("Exercise: Tokenizer.decode (docs/part2/tokenizer.md)")
+        # A character can span multiple tokens, so reconstruct the bytes before decoding.
+        return b"".join(self.vocab[token_id] for token_id in ids).decode("utf-8", errors="replace")
 
     def encode_iterable(self, iterable: Iterable[str]):
         """Lazily encode an iterable of strings (e.g. a file, line by line) (given)."""

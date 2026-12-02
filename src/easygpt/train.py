@@ -32,7 +32,13 @@ def save_checkpoint(
     ``extra`` is an optional dictionary of plain Python objects (configuration,
     tokenizer, ...) stored alongside under the key ``"extra"``.
     """
-    raise NotImplementedError("Exercise: save_checkpoint (docs/part1/training.md)")
+    # Store weights and moment estimates so a new optimizer can resume the same updates.
+    torch.save({
+        "model": model.state_dict(),
+        "optimizer": optimizer.state_dict() if optimizer is not None else None,
+        "iteration": iteration,
+        "extra": extra if extra is not None else {},
+    }, out)
 
 
 def load_checkpoint(
@@ -41,7 +47,11 @@ def load_checkpoint(
     optimizer: torch.optim.Optimizer | None = None,
 ) -> int:
     """Restore ``model`` (and ``optimizer`` if given) from ``src``; return the iteration."""
-    raise NotImplementedError("Exercise: load_checkpoint (docs/part1/training.md)")
+    checkpoint = torch.load(src, map_location="cpu")
+    model.load_state_dict(checkpoint["model"])
+    if optimizer is not None and checkpoint["optimizer"] is not None:
+        optimizer.load_state_dict(checkpoint["optimizer"])
+    return checkpoint["iteration"]
 
 
 def read_checkpoint_extra(src: PathOrFile) -> dict:
@@ -60,7 +70,16 @@ def evaluate(
     generator: torch.Generator | None = None,
 ) -> float:
     """Average cross-entropy of ``model`` over ``num_batches`` random batches of ``data``."""
-    raise NotImplementedError("Exercise: evaluate (docs/part1/training.md)")
+    was_training = model.training
+    model.eval()
+    try:
+        total = 0.0
+        for _ in range(num_batches):
+            x, y = get_batch(data, batch_size, context_length, device, generator)
+            total += cross_entropy(model(x), y).item()
+        return total / num_batches
+    finally:
+        model.train(was_training)
 
 
 def train(
@@ -120,5 +139,30 @@ def train(
                 flush=True,
             )
 
-    raise NotImplementedError("Exercise: train (docs/part1/training.md)")
+    for step in range(config.max_steps):
+        lr = lr_cosine_schedule(
+            step, config.lr_max, config.lr_min, config.warmup_steps, config.max_steps
+        )
+        for group in optimizer.param_groups:
+            group["lr"] = lr
+
+        x, y = get_batch(train_data, config.batch_size, context_length, device, data_gen)
+        loss = cross_entropy(model(x), y)
+        # Clear the previous batch's gradients before differentiating the current loss.
+        optimizer.zero_grad()
+        loss.backward()
+        clip_grad_norm(model.parameters(), config.grad_clip)
+        optimizer.step()
+
+        loss_value = loss.item()
+        history["step"].append(step)
+        history["train_loss"].append(loss_value)
+        history["lr"].append(lr)
+        if log and step % config.log_interval == 0:
+            print(f"step {step:6d} | train loss {loss_value:.4f} | lr {lr:.2e}", flush=True)
+        if step > 0 and step % config.eval_interval == 0:
+            run_eval(step)
+
+    # Measure held-out loss after the final parameter update.
+    run_eval(config.max_steps)
     return history

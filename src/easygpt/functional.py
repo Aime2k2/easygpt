@@ -19,7 +19,9 @@ def softmax(x: Tensor, dim: int = -1) -> Tensor:
         A tensor with the same shape as ``x``, non-negative, whose slices along
         ``dim`` sum to 1.
     """
-    raise NotImplementedError("Exercise: softmax (docs/part1/bigram.md)")
+    # Center before exponentiating to keep even large logits safe.
+    weights = (x - x.max(dim=dim, keepdim=True).values).exp()
+    return weights / weights.sum(dim=dim, keepdim=True)
 
 
 def cross_entropy(logits: Tensor, targets: Tensor) -> Tensor:
@@ -34,7 +36,10 @@ def cross_entropy(logits: Tensor, targets: Tensor) -> Tensor:
         A scalar tensor: the mean over all leading positions of
         ``-log softmax(logits)[target]``.
     """
-    raise NotImplementedError("Exercise: cross_entropy (docs/part1/bigram.md)")
+    # Work in shifted logits so the normalizer and target score share a stable scale.
+    shifted = logits - logits.max(dim=-1, keepdim=True).values
+    target_scores = shifted.gather(-1, targets.long().unsqueeze(-1)).squeeze(-1)
+    return (shifted.exp().sum(dim=-1).log() - target_scores).mean()
 
 
 def silu(x: Tensor) -> Tensor:

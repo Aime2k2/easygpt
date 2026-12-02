@@ -26,11 +26,13 @@ class Linear(nn.Module):
         super().__init__()
         self.in_features = in_features
         self.out_features = out_features
-        raise NotImplementedError("Exercise: Linear.__init__ (docs/part1/bigram.md)")
+        std = math.sqrt(2 / (in_features + out_features))
+        self.weight = nn.Parameter(torch.empty(out_features, in_features, device=device, dtype=dtype))
+        nn.init.trunc_normal_(self.weight, std=std, a=-3 * std, b=3 * std)
 
     def forward(self, x: Tensor) -> Tensor:
         """Map ``(..., in_features)`` to ``(..., out_features)``."""
-        raise NotImplementedError("Exercise: Linear.forward (docs/part1/bigram.md)")
+        return x @ self.weight.T  # Project the final dimension at every position.
 
 
 class Embedding(nn.Module):
@@ -45,11 +47,12 @@ class Embedding(nn.Module):
         super().__init__()
         self.num_embeddings = num_embeddings
         self.embedding_dim = embedding_dim
-        raise NotImplementedError("Exercise: Embedding.__init__ (docs/part1/bigram.md)")
+        self.weight = nn.Parameter(torch.empty(num_embeddings, embedding_dim, device=device, dtype=dtype))
+        nn.init.trunc_normal_(self.weight, a=-3, b=3)
 
     def forward(self, token_ids: Tensor) -> Tensor:
         """Map integer ids of shape ``(...)`` to vectors ``(..., embedding_dim)``."""
-        raise NotImplementedError("Exercise: Embedding.forward (docs/part1/bigram.md)")
+        return self.weight[token_ids]  # Each token id selects its learned vector.
 
 
 class RMSNorm(nn.Module):

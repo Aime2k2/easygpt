@@ -21,11 +21,11 @@ class BigramLM(nn.Module):
     def __init__(self, vocab_size: int, device=None, dtype=None):
         super().__init__()
         self.vocab_size = vocab_size
-        raise NotImplementedError("Exercise: BigramLM.__init__ (docs/part1/bigram.md)")
+        self.logits_table = Embedding(vocab_size, vocab_size, device=device, dtype=dtype)
 
     def forward(self, token_ids: Tensor) -> Tensor:
         """Map ``(batch, seq_len)`` ids to ``(batch, seq_len, vocab_size)`` logits."""
-        raise NotImplementedError("Exercise: BigramLM.forward (docs/part1/bigram.md)")
+        return self.logits_table(token_ids)  # Predict from the current token alone.
 
 
 class TransformerBlock(nn.Module):

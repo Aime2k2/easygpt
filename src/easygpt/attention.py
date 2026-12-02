@@ -68,7 +68,11 @@ class RotaryPositionalEmbedding(nn.Module):
         self.theta = theta
         self.d_k = d_k
         self.max_seq_len = max_seq_len
-        raise NotImplementedError("Exercise: RotaryPositionalEmbedding.__init__ (docs/part1/rope.md)")
+        # Each coordinate pair rotates at its own frequency. The tables follow the model device.
+        frequencies = theta ** (-torch.arange(0, d_k, 2, device=device, dtype=torch.float32) / d_k)
+        angles = torch.arange(max_seq_len, device=device, dtype=torch.float32)[:, None] * frequencies
+        self.register_buffer("cos", angles.cos(), persistent=False)
+        self.register_buffer("sin", angles.sin(), persistent=False)
 
     def forward(self, x: Tensor, token_positions: Tensor | None = None) -> Tensor:
         """Rotate ``x`` of shape ``(..., seq_len, d_k)``.
@@ -84,7 +88,11 @@ class RotaryPositionalEmbedding(nn.Module):
         """
         if token_positions is None:
             token_positions = torch.arange(x.shape[-2], device=x.device)
-        raise NotImplementedError("Exercise: RotaryPositionalEmbedding.forward (docs/part1/rope.md)")
+        cos = self.cos[token_positions].to(x.dtype)
+        sin = self.sin[token_positions].to(x.dtype)
+        even, odd = x[..., ::2], x[..., 1::2]
+        # Rotate each adjacent pair and interleave its two new coordinates.
+        return torch.stack((even * cos - odd * sin, even * sin + odd * cos), dim=-1).flatten(-2)
 
 
 class MultiHeadSelfAttention(nn.Module):
@@ -126,7 +134,12 @@ class MultiHeadSelfAttention(nn.Module):
         q = self.q_proj(x).reshape(head_shape).transpose(1, 2)
         k = self.k_proj(x).reshape(head_shape).transpose(1, 2)
         v = self.v_proj(x).reshape(head_shape).transpose(1, 2)
-        # RoPE goes here, after the heads have been split.
+        # Rotating queries and keys makes their dot products depend on relative position.
+        if self.rope is not None:
+            if token_positions is not None and token_positions.ndim == 2:
+                token_positions = token_positions.unsqueeze(1)
+            q = self.rope(q, token_positions)
+            k = self.rope(k, token_positions)
         attended = scaled_dot_product_attention(q, k, v, causal_mask(seq_len, x.device))
         joined = attended.transpose(1, 2).reshape(batch, seq_len, self.d_model)
         return self.output_proj(joined)

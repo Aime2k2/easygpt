@@ -16,19 +16,27 @@ class CharTokenizer:
     """
 
     def __init__(self, text: str):
-        raise NotImplementedError("Exercise: CharTokenizer.__init__ (docs/part1/data.md)")
+        # Vocabulary = every distinct character, sorted by Unicode code point.
+        # Sorting makes ids deterministic: "\n" -> 0, " " -> 1, ... (65 chars for Shakespeare).
+        self.chars = sorted(set(text))
+        # Reverse lookup (character -> id) so encoding is a fast dictionary access.
+        self.stoi = {ch: i for i, ch in enumerate(self.chars)}
 
     @property
     def vocab_size(self) -> int:
+        # Number of distinct tokens = size of the model's output layer later.
         return len(self.chars)
 
     def encode(self, text: str) -> list[int]:
         """Return the list of ids of the characters of ``text``."""
-        raise NotImplementedError("Exercise: CharTokenizer.encode (docs/part1/data.md)")
+        # Text -> list of ids, one per character. Unknown char -> KeyError (required).
+        return [self.stoi[ch] for ch in text]
 
     def decode(self, ids: list[int]) -> str:
         """Inverse of :meth:`encode`."""
-        raise NotImplementedError("Exercise: CharTokenizer.decode (docs/part1/data.md)")
+        # Ids -> text: id i is the i-th character of the vocabulary.
+        # int(i) lets us also decode tensors/numpy ints.
+        return "".join(self.chars[int(i)] for i in ids)
 
     # -- serialization (given) ----------------------------------------------
     def to_dict(self) -> dict:
@@ -61,4 +69,26 @@ def get_batch(
         ``x[b] = data[s : s + T]`` and ``y[b] = data[s + 1 : s + T + 1]`` for a
         start position ``s`` drawn uniformly among all valid positions.
     """
-    raise NotImplementedError("Exercise: get_batch (docs/part1/data.md)")
+    T = context_length
+
+    # Each window needs T+1 ids (T inputs + 1 extra for the last target),
+    # so a start s is valid iff s + T + 1 <= len(data), i.e. s in {0, ..., len(data)-T-1}.
+    # torch.randint(high) samples uniformly in {0, ..., high-1}  ->  high = len(data) - T.
+    # Passing the generator makes the batches reproducible with a fixed seed.
+    starts = torch.randint(len(data) - T, (batch_size,), generator=generator)
+
+    # Inputs: T consecutive ids starting at s.
+    # We slice only the sampled windows (cheap even if data is a huge memory-mapped file)
+    # and cast to int64, because embeddings need torch.long ids.
+    x = torch.stack(
+        [torch.from_numpy(np.asarray(data[s : s + T], dtype=np.int64)) for s in starts.tolist()]
+    )
+
+    # Targets: the same window shifted by one -> y[b, t] is the token that follows x[b, :t+1].
+    # So one window gives T next-token prediction problems at once.
+    y = torch.stack(
+        [torch.from_numpy(np.asarray(data[s + 1 : s + T + 1], dtype=np.int64)) for s in starts.tolist()]
+    )
+
+    # Move both (B, T) tensors to the model's device (CPU or GPU).
+    return x.to(device), y.to(device)

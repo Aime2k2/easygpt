@@ -67,13 +67,14 @@ class RMSNorm(nn.Module):
         super().__init__()
         self.d_model = d_model
         self.eps = eps
-        raise NotImplementedError("Exercise: RMSNorm.__init__ (docs/part1/transformer.md)")
+        self.weight = nn.Parameter(torch.ones(d_model, device=device, dtype=dtype))
 
     def forward(self, x: Tensor) -> Tensor:
         """Normalize ``x`` of shape ``(..., d_model)``; same shape and dtype out."""
         in_dtype = x.dtype
         x = x.to(torch.float32)  # squaring in low precision can overflow
-        raise NotImplementedError("Exercise: RMSNorm.forward (docs/part1/transformer.md)")
+        # Normalize the scale of each token vector and learn a separate gain per feature.
+        result = x * (x.square().mean(dim=-1, keepdim=True) + self.eps).rsqrt() * self.weight
         return result.to(in_dtype)
 
 
@@ -89,8 +90,10 @@ class SwiGLU(nn.Module):
 
     def __init__(self, d_model: int, d_ff: int, device=None, dtype=None):
         super().__init__()
-        raise NotImplementedError("Exercise: SwiGLU.__init__ (docs/part1/transformer.md)")
+        self.w1 = Linear(d_model, d_ff, device=device, dtype=dtype)
+        self.w2 = Linear(d_ff, d_model, device=device, dtype=dtype)
+        self.w3 = Linear(d_model, d_ff, device=device, dtype=dtype)
 
     def forward(self, x: Tensor) -> Tensor:
         """Map ``(..., d_model)`` to ``(..., d_model)``."""
-        raise NotImplementedError("Exercise: SwiGLU.forward (docs/part1/transformer.md)")
+        return self.w2(silu(self.w1(x)) * self.w3(x))  # Gate the expanded features before projecting back.

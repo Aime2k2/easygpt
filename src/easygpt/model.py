@@ -48,11 +48,17 @@ class TransformerBlock(nn.Module):
         dtype=None,
     ):
         super().__init__()
-        raise NotImplementedError("Exercise: TransformerBlock.__init__ (docs/part1/transformer.md)")
+        self.ln1 = RMSNorm(d_model, device=device, dtype=dtype)
+        self.attn = MultiHeadSelfAttention(d_model, num_heads, rope, device=device, dtype=dtype)
+        self.ln2 = RMSNorm(d_model, device=device, dtype=dtype)
+        self.ffn = SwiGLU(d_model, d_ff, device=device, dtype=dtype)
 
     def forward(self, x: Tensor, token_positions: Tensor | None = None) -> Tensor:
         """Map ``(batch, seq_len, d_model)`` to ``(batch, seq_len, d_model)``."""
-        raise NotImplementedError("Exercise: TransformerBlock.forward (docs/part1/transformer.md)")
+        # Attention mixes information across tokens. The feed-forward mixes features within a token.
+        # The residual paths carry the original signal past each pre-normalized update.
+        x = x + self.attn(self.ln1(x), token_positions)
+        return x + self.ffn(self.ln2(x))
 
 
 class TransformerLM(nn.Module):
@@ -87,14 +93,28 @@ class TransformerLM(nn.Module):
         super().__init__()
         self.vocab_size = vocab_size
         self.context_length = context_length
-        raise NotImplementedError("Exercise: TransformerLM.__init__ (docs/part1/transformer.md)")
+        self.token_embeddings = Embedding(vocab_size, d_model, device=device, dtype=dtype)
+        rope = None
+        if rope_theta is not None:
+            rope = RotaryPositionalEmbedding(rope_theta, d_model // num_heads, context_length, device=device)
+        self.layers = nn.ModuleList(
+            TransformerBlock(d_model, num_heads, d_ff, rope, device=device, dtype=dtype)
+            for _ in range(num_layers)
+        )
+        self.ln_final = RMSNorm(d_model, device=device, dtype=dtype)
+        self.lm_head = Linear(d_model, vocab_size, device=device, dtype=dtype)
 
     def forward(self, token_ids: Tensor) -> Tensor:
         """Map ``(batch, seq_len)`` ids to ``(batch, seq_len, vocab_size)`` logits.
 
         ``seq_len`` must not exceed ``context_length``.
         """
-        raise NotImplementedError("Exercise: TransformerLM.forward (docs/part1/transformer.md)")
+        if token_ids.shape[-1] > self.context_length:
+            raise ValueError("Sequence length exceeds the model context length")
+        x = self.token_embeddings(token_ids)
+        for layer in self.layers:
+            x = layer(x)
+        return self.lm_head(self.ln_final(x))  # Give every position a score for each next token.
 
 
 def count_parameters(model: nn.Module, exclude_embeddings: bool = False) -> int:

@@ -44,4 +44,4 @@ def cross_entropy(logits: Tensor, targets: Tensor) -> Tensor:
 
 def silu(x: Tensor) -> Tensor:
     """SiLU (a.k.a. Swish) activation ``x * sigmoid(x)``, elementwise."""
-    raise NotImplementedError("Exercise: silu (docs/part1/transformer.md)")
+    return x * torch.sigmoid(x)  # Smoothly gate each input by its own value.

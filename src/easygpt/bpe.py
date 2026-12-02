@@ -35,7 +35,12 @@ def split_on_special_tokens(text: str, special_tokens: Iterable[str]) -> list[st
     >>> split_on_special_tokens("a<|eot|>b", ["<|eot|>"])
     ['a', '<|eot|>', 'b']
     """
-    raise NotImplementedError("Exercise: split_on_special_tokens (docs/part2/bpe-training.md)")
+    tokens = sorted(set(special_tokens) - {""}, key=len, reverse=True)
+    if not tokens:
+        return [text] if text else []
+    # Escaping preserves literal markers, and ordering gives longer matches priority.
+    pattern = "(" + "|".join(regex.escape(token) for token in tokens) + ")"
+    return [chunk for chunk in regex.split(pattern, text) if chunk]
 
 
 def count_pretokens(text: str, special_tokens: Iterable[str] = ()) -> dict[Word, int]:
@@ -47,7 +52,17 @@ def count_pretokens(text: str, special_tokens: Iterable[str] = ()) -> dict[Word,
     {(b'h', b'i'): 1, (b' ', b'h', b'i'): 1}
     """
     special_tokens = list(special_tokens)
-    raise NotImplementedError("Exercise: count_pretokens (docs/part2/bpe-training.md)")
+    special_tokens = set(special_tokens)
+    counts = Counter(
+        pretoken
+        for chunk in split_on_special_tokens(text, special_tokens)
+        if chunk not in special_tokens
+        for pretoken in pretokenize(chunk)
+    )
+    return {
+        tuple(bytes([byte]) for byte in pretoken.encode("utf-8")): count
+        for pretoken, count in counts.items()
+    }
 
 
 def count_pairs(word_counts: dict[Word, int]) -> dict[Pair, int]:
@@ -56,7 +71,11 @@ def count_pairs(word_counts: dict[Word, int]) -> dict[Pair, int]:
     >>> count_pairs({(b'a', b'b', b'a', b'b'): 2})
     {(b'a', b'b'): 4, (b'b', b'a'): 2}
     """
-    raise NotImplementedError("Exercise: count_pairs (docs/part2/bpe-training.md)")
+    counts = Counter()
+    for word, frequency in word_counts.items():
+        for pair in zip(word, word[1:]):
+            counts[pair] += frequency
+    return dict(counts)
 
 
 def merge_pair(word: Word, pair: Pair) -> Word:
@@ -65,7 +84,16 @@ def merge_pair(word: Word, pair: Pair) -> Word:
     >>> merge_pair((b'a', b'a', b'a'), (b'a', b'a'))
     (b'aa', b'a')
     """
-    raise NotImplementedError("Exercise: merge_pair (docs/part2/bpe-training.md)")
+    merged = []
+    i = 0
+    while i < len(word):
+        if word[i:i + 2] == pair:
+            merged.append(pair[0] + pair[1])
+            i += 2  # A byte piece can participate in only one merge per scan.
+        else:
+            merged.append(word[i])
+            i += 1
+    return tuple(merged)
 
 
 def train_bpe(
@@ -89,7 +117,37 @@ def train_bpe(
     vocab: dict[int, bytes] = {i: bytes([i]) for i in range(256)}
     merges: list[Pair] = []
     word_counts = count_pretokens(text, special_tokens)
-    raise NotImplementedError("Exercise: train_bpe (docs/part2/bpe-training.md)")
+    words = list(word_counts)
+    frequencies = list(word_counts.values())
+    pair_counts = count_pairs(word_counts)
+    pair_to_words = defaultdict(set)
+    for index, word in enumerate(words):
+        for pair in zip(word, word[1:]):
+            pair_to_words[pair].add(index)
+
+    for _ in range(num_merges):
+        if not pair_counts:
+            break
+        best = max(pair_counts, key=lambda pair: (pair_counts[pair], pair))
+        merges.append(best)
+        vocab[len(vocab)] = best[0] + best[1]
+
+        # Only update pair counts for words whose representation changes.
+        for index in tuple(pair_to_words[best]):
+            word = words[index]
+            frequency = frequencies[index]
+            old_pairs = Counter(zip(word, word[1:]))
+            for pair, occurrences in old_pairs.items():
+                pair_counts[pair] -= occurrences * frequency
+                pair_to_words[pair].remove(index)
+                if pair_counts[pair] == 0:
+                    del pair_counts[pair]
+                    del pair_to_words[pair]
+
+            word = words[index] = merge_pair(word, best)
+            for pair in zip(word, word[1:]):
+                pair_counts[pair] = pair_counts.get(pair, 0) + frequency
+                pair_to_words[pair].add(index)
     for tok in special_tokens:
         vocab[len(vocab)] = tok.encode("utf-8")
     return vocab, merges
@@ -109,7 +167,17 @@ def train_bpe_naive(
     vocab: dict[int, bytes] = {i: bytes([i]) for i in range(256)}
     merges: list[Pair] = []
     word_counts = count_pretokens(text, special_tokens)
-    raise NotImplementedError("Exercise: train_bpe_naive (docs/part2/bpe-training.md)")
+    for _ in range(num_merges):
+        pair_counts = count_pairs(word_counts)
+        if not pair_counts:
+            break
+        best = max(pair_counts, key=lambda pair: (pair_counts[pair], pair))
+        merges.append(best)
+        vocab[len(vocab)] = best[0] + best[1]
+        updated = Counter()
+        for word, frequency in word_counts.items():
+            updated[merge_pair(word, best)] += frequency
+        word_counts = updated
     for tok in special_tokens:
         vocab[len(vocab)] = tok.encode("utf-8")
     return vocab, merges

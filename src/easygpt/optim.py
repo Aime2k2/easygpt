@@ -23,7 +23,10 @@ class SGD(torch.optim.Optimizer):
 
     @torch.no_grad()
     def step(self, closure: Callable | None = None):
-        loss = None if closure is None else closure()
+        loss = None
+        if closure is not None:
+            with torch.enable_grad():
+                loss = closure()
         for group in self.param_groups:
             lr = group["lr"]
             for p in group["params"]:
@@ -64,7 +67,10 @@ class AdamW(torch.optim.Optimizer):
 
     @torch.no_grad()
     def step(self, closure: Callable | None = None):
-        loss = None if closure is None else closure()
+        loss = None
+        if closure is not None:
+            with torch.enable_grad():
+                loss = closure()
         for group in self.param_groups:
             lr = group["lr"]
             beta1, beta2 = group["betas"]
@@ -75,7 +81,19 @@ class AdamW(torch.optim.Optimizer):
                     continue
                 grad = p.grad
                 state = self.state[p]
-                raise NotImplementedError("Exercise: AdamW.step (docs/part1/optimizer.md)")
+                if not state:
+                    state["step"] = 0
+                    state["exp_avg"] = torch.zeros_like(p)
+                    state["exp_avg_sq"] = torch.zeros_like(p)
+                state["step"] += 1
+                t = state["step"]
+                # Decay the weight independently from the adaptive gradient update.
+                p.mul_(1 - lr * weight_decay)
+                m = state["exp_avg"].mul_(beta1).add_(grad, alpha=1 - beta1)
+                v = state["exp_avg_sq"].mul_(beta2).addcmul_(grad, grad, value=1 - beta2)
+                # Correct the initial bias toward zero in both running moments.
+                denominator = v.sqrt().div_(math.sqrt(1 - beta2**t)).add_(eps)
+                p.addcdiv_(m, denominator, value=-lr / (1 - beta1**t))
         return loss
 
 
@@ -89,7 +107,15 @@ def lr_cosine_schedule(
       ``lr_min + 0.5 * (1 + cos(pi * (t - warmup_iters) / (cosine_cycle_iters - warmup_iters))) * (lr_max - lr_min)``
     - if ``t > cosine_cycle_iters``: ``lr_min``
     """
-    raise NotImplementedError("Exercise: lr_cosine_schedule (docs/part1/optimizer.md)")
+    # Warmup limits early updates. Cosine decay then tapers the learning rate.
+    if t < warmup_iters:
+        return float(t / warmup_iters * lr_max)
+    if t > cosine_cycle_iters:
+        return float(lr_min)
+    if cosine_cycle_iters == warmup_iters:
+        return float(lr_max)
+    progress = (t - warmup_iters) / (cosine_cycle_iters - warmup_iters)
+    return lr_min + 0.5 * (1 + math.cos(math.pi * progress)) * (lr_max - lr_min)
 
 
 def clip_grad_norm(parameters: Iterable[torch.nn.Parameter], max_norm: float, eps: float = 1e-6) -> float:
@@ -102,4 +128,11 @@ def clip_grad_norm(parameters: Iterable[torch.nn.Parameter], max_norm: float, ep
     Returns:
         The global norm *before* clipping, as a Python float.
     """
-    raise NotImplementedError("Exercise: clip_grad_norm (docs/part1/optimizer.md)")
+    grads = [p.grad for p in parameters if p.grad is not None]
+    norm = math.hypot(*(g.norm(dtype=torch.float32 if g.element_size() < 4 else g.dtype).item() for g in grads))
+    if norm > max_norm:
+        # Use one scale factor to preserve the direction of the global gradient.
+        scale = max_norm / (norm + eps)
+        for grad in grads:
+            grad.mul_(scale)
+    return norm

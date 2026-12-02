@@ -21,7 +21,15 @@ def top_p_filter(probs: Tensor, top_p: float) -> Tensor:
         outside the "nucleus" are set to 0 and the remaining ones are
         renormalized to sum to 1. The most likely token is always kept.
     """
-    raise NotImplementedError("Exercise: top_p_filter (docs/part1/sampling.md)")
+    sorted_probs, order = torch.sort(probs, dim=-1, descending=True)
+    cumulative = torch.cumsum(sorted_probs, dim=-1)
+    # Use the mass before each token so the token that crosses the threshold stays.
+    previous = torch.cat((torch.zeros_like(cumulative[..., :1]), cumulative[..., :-1]), dim=-1)
+    keep = previous < top_p
+    keep[..., 0] = True
+    kept = sorted_probs.masked_fill(~keep, 0)
+    normalized = kept / kept.sum(dim=-1, keepdim=True)
+    return torch.zeros_like(probs).scatter(-1, order, normalized)
 
 
 def sample_next_token(
@@ -42,7 +50,13 @@ def sample_next_token(
     Returns:
         A ``torch.long`` tensor of shape ``(batch,)``.
     """
-    raise NotImplementedError("Exercise: sample_next_token (docs/part1/sampling.md)")
+    if temperature == 0:
+        return logits.argmax(dim=-1)
+    # Lower temperatures concentrate probability on the highest-scoring tokens.
+    probs = softmax(logits / temperature)
+    if top_p < 1:
+        probs = top_p_filter(probs, top_p)
+    return torch.multinomial(probs, 1, generator=generator).squeeze(-1)
 
 
 @torch.no_grad()
@@ -67,4 +81,18 @@ def generate(
         The list of *new* token ids (the prompt is not included).
     """
     device = next(model.parameters()).device
-    raise NotImplementedError("Exercise: generate (docs/part1/sampling.md)")
+    tokens = list(prompt_ids)
+    was_training = model.training
+    model.eval()
+    try:
+        for _ in range(max_new_tokens):
+            # Feed the sampled token back into the model, keeping a bounded context.
+            context = torch.tensor([tokens[-context_length:]], device=device, dtype=torch.long)
+            logits = model(context)[:, -1, :]
+            token = sample_next_token(logits, temperature, top_p, generator).item()
+            tokens.append(token)
+            if token == eos_id:
+                break
+    finally:
+        model.train(was_training)
+    return tokens[len(prompt_ids):]

@@ -1,4 +1,53 @@
-# easygpt
+# easygpt: a small modern GPT implemented from scratch
+
+My implementation of **[easygpt](https://svaiter.github.io/easygpt/)**, a course by Samuel Vaiter (Université Côte d'Azur) on building a modern GPT in PyTorch, guided by tests. The course provides the package skeleton, exercises and tests. **I wrote the implementations of all ten exercise pages** (see the commit history, one commit per task) and answered the course questions in [`EXERCISE_NOTES.md`](EXERCISE_NOTES.md).
+
+## What I implemented
+
+| Task | Component |
+| --- | --- |
+| 1 | Character tokenizer and random batch sampling |
+| 2 | Bigram language model (baseline) |
+| 3 | Causal multi-head self-attention |
+| 4 | Rotary position embeddings (RoPE) |
+| 5 | Pre-norm Transformer block with RMSNorm and SwiGLU |
+| 6 | AdamW, learning-rate schedule, gradient clipping |
+| 7 | Training loop, evaluation, checkpoints |
+| 8 | Autoregressive sampling (temperature, top-p) |
+| 9 | Byte-level BPE training with incremental pair counts |
+| 10 | BPE encoding and decoding |
+
+## Measurements from my implementation
+
+- **Model size:** 869,760 parameters for the CPU Shakespeare preset, derived analytically as $2Vd + L(4d^2+3df+2d)+d$ and checked by instantiating the model.
+- **Count-based bigram baseline:** 2.4519 nats per character on the Shakespeare training split, the floor a bigram model can reach.
+- **BPE training speed:** 27.18 s (naive recount) vs **1.97 s (incremental pair counts)** on 1M characters, about 14× faster.
+- **BPE tokenizer (2,048 tokens, TinyStories):** 10.84M training tokens; 3.69 bytes/token on TinyStories vs 2.27 on Shakespeare, showing the vocabulary's bias towards its training corpus. Encoding throughput: 7.85 MB/s.
+- **Optimiser study:** SGD vs AdamW over four learning rates on a toy problem, with an analysis of why AdamW's first step has magnitude ≈ lr (see notes, §6).
+
+<!-- TODO (Jean Aime): fill in after running the two presets on your laptop:
+- **Part I, Shakespeare (character level):** final validation loss = ____ after ____ steps (____ min on CPU).
+- **Part II, TinyStories (BPE):** final validation loss = ____ ; sample story below.
+-->
+
+## Run it
+
+```bash
+uv sync
+uv run pytest                                   # all tests pass
+uv run easygpt download shakespeare
+uv run easygpt train --preset shakespeare
+uv run easygpt generate checkpoints/shakespeare.pt --prompt "ROMEO:"
+```
+
+## Credits
+
+Course, skeleton and tests: [Samuel Vaiter, easygpt](https://svaiter.github.io/easygpt/). Architecture and most exercises adapted from [Stanford CS336 Assignment 1](https://github.com/stanford-cs336/assignment1-basics); Shakespeare setup from [nanoGPT](https://github.com/karpathy/nanoGPT); [TinyStories](https://arxiv.org/abs/2305.07759) dataset.
+
+---
+
+## Original course README
+
 
 Build and train a small **modern GPT** (RMSNorm, RoPE, SwiGLU, pre-norm, AdamW, byte-level BPE) from scratch with PyTorch, on a laptop CPU.
 You implement each piece yourself in a minimal Python package, guided by tests.
